@@ -32,7 +32,7 @@ Router.prototype.render = function() {
 		const page = this.Ns_link_page.get(path);
 		if(!page || page.isConnected) continue;
 		page.page_container.replaceChildren(page);
-		if(page.rd_torender?.length) page.reactiverender({datatype: "type_skipping"}); //给没有connectedCallback逻辑的兜底，如果connectedCallback里有调用reactiverender那么到这句时已经page.rd_torender.length==0
+		if(page.rd_torender?.length) page.reactiverender(page.__proto__.constructor.RDCLASS.flag_connectedcallback); //给没有connectedCallback逻辑的兜底，如果connectedCallback里有调用reactiverender那么到这句时已经page.rd_torender.length==0
 	}
 	window.dispatchEvent(new Event("routechange"));
 }

@@ -5,7 +5,7 @@ HTMLElement._render = function(render){
 		if(this.__proto__.constructor==HTMLElement && this.tagName.includes("-")) return; //排除还没有升级的自定义元素
 		if(!this.isConnected) return;
 
-		this.reactivedata ??= new DataReactive(); //自定义元素在初始化时已确保，此句仅作用于内置元素
+		this.reactivedata ??= new this.__proto__.constructor.RDCLASS(); //自定义元素在初始化时已确保，此句仅作用于内置元素
 		this.reactivedata.datadelta = undefined;
 		this.reactivedata.merge(this.rd_torender);
 		this.rd_torender.length = 0;
@@ -18,7 +18,7 @@ for(let i=1; i<document.styleSheets[0].cssRules.length; i++) defaultStyleSheet.i
 HTMLElement.prototype.initShadowRoot = function(C){
 	this.attachShadow({mode: "open"});
 	this.shadowRoot.adoptedStyleSheets.push(defaultStyleSheet);
-	this.reactivedata = C.RDCLASS ? C.RDCLASS.call(Reflect.construct(DataReactive, [], C.RDCLASS)) : new DataReactive(); //this.reactivedata = this.RDCLASS.call(DataReactive.call(Object.create(this.RDCLASS.prototype)));
+	this.reactivedata = C.RDCLASS.__proto__.constructor==DataReactive ? new C.RDCLASS() : C.RDCLASS.call(Reflect.construct(DataReactive, [], C.RDCLASS)); //this.reactivedata = this.RDCLASS.call(DataReactive.call(Object.create(this.RDCLASS.prototype)));
 	this.shadowRoot.appendChild(C.template.content.cloneNode(true));
 	this.shadowRoot.querySelectorAll(".fold-trigger").forEach(element=>element.addEventListener("click", e=>element.classList.toggle("fold")));
 	this.shadowRoot.querySelectorAll(".fold-trigger").forEach(element=>element.classList.add("fold"));
@@ -59,7 +59,7 @@ function DataReactive(type){
 	return this;
 }
 Object.defineProperties(DataReactive.prototype, {
-	datatype: {set(v){Object.defineProperty(this, "datatype", {value: v, enumerable: false});}, get(){return undefined}},
+	datatype: {set(v){Object.defineProperty(this, "datatype", {value: v, enumerable: false, writable: true});}, get(){return undefined}},
 	construction: {set(v){Object.defineProperty(this, "construction", {value: v, enumerable: false});}, get(){return undefined}},
 	datadelta: {set(v){Object.defineProperty(this, "datadelta", {value: v, enumerable: false, configurable: true, writable: true});}, get(){return undefined}},
 	datavalue: {set(v){Object.defineProperty(this, "datavalue", {value: v, enumerable: false, configurable: true, writable: true});}, get(){return undefined}},
@@ -117,6 +117,8 @@ DataReactive.prototype.merge = function(rd_torender){
 DataReactive.flag_connectedcallback = new DataReactive("type_skipping");
 DataReactive.const_dd = new DataReactive();
 
+HTMLElement.RDCLASS = DataReactive;
+
 //import Router from "./Router.js";
 //import config_route from "./config/config_route.js";
 //window.router = new Router(config_route);
@@ -125,12 +127,10 @@ window.constructor_customelement = [];
 Promise.all(requestCache.values()).then(()=>{
 	for(let C of constructor_customelement){
 		C.prototype.reactiverender = HTMLElement._render(C.prototype.reactiverender);
-		if(!C.RDCLASS) continue;
+		if(C.RDCLASS==DataReactive) continue;
 		Object.setPrototypeOf(C.RDCLASS, DataReactive);
 		Object.setPrototypeOf(C.RDCLASS.prototype, DataReactive.prototype);
 	}
 	for(let C of constructor_customelement) customElements.define(C.template.id, C);
 });
 //window.router.push("/");
-import NotSlotted from "./myelement/NotSlotted.js";
-import AppMain from "./myelement/AppMain.js";
