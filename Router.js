@@ -1,4 +1,5 @@
 export default function Router(config_route) {
+	this.url_origin = window.location.href;
 	this.Ns_link_config = new Map();
 	this.Ns_link_page = new Map();
 	const setroute = (route)=>{
@@ -26,9 +27,8 @@ export default function Router(config_route) {
 }
 
 Router.prototype.render = function() {
-	const topath = window.location.pathname;
-	const patharray = topath.split("/");
-	for(let i=1, path="/"+patharray[i]; i<patharray.length; i++, path+=("/"+patharray[i])){
+	const patharray = window.location.href.slice(this.url_origin.length-1).split("/");
+	for(let i=1, path="./"+patharray[i]; i<patharray.length; i++, path+=("/"+patharray[i])){
 		const page = this.Ns_link_page.get(path);
 		if(!page || page.isConnected) continue;
 		page.page_container.replaceChildren(page);
@@ -38,14 +38,14 @@ Router.prototype.render = function() {
 
 Router.prototype.push = function(topath) {
 	const config = this.Ns_link_config.get(topath);
-	history.pushState(config.state, '', topath); //location.pathname = path;
+	history.pushState(config.state, '', new URL(topath, this.url_origin));
 	this.render();
 	if(config.call) config.call();
 }
 
 Router.prototype.replace = function(topath) {
 	const config = this.Ns_link_config.get(topath);
-	history.replaceState(config.state, '', topath);
+	history.replaceState(config.state, '', new URL(topath, this.url_origin));
 	this.render();
 	if(config.call) config.call();
 }

@@ -115,8 +115,17 @@ HTMLElement.prototype.reactiverender_for = function(rdarray, render_acquired){
 	}
 };
 
-import {requestCache} from "./template.js";
-export default function react(constructor_customelement){
+const requestCache = new Map();
+export function getTemplate(moduleImportMetaUrl, templateRelativePath){
+	const templateURL = new URL(templateRelativePath, moduleImportMetaUrl).href;
+	if(requestCache.has(templateURL)) return requestCache.get(templateURL);
+	const promise = fetch(templateURL)
+		.then(response => response.text())
+		.then(text => new DOMParser().parseFromString(text, "text/html"))
+	requestCache.set(templateURL, promise);
+	return promise;
+}
+export function react(constructor_customelement){
 	Promise.all(requestCache.values()).then(()=>{
 		for(let C of constructor_customelement){
 			C.prototype.reactiverender = _render(C.prototype.reactiverender);
