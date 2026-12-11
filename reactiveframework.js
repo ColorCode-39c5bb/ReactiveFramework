@@ -60,9 +60,11 @@ DataReactive.prototype.merge = function(rd_torender){
 DataReactive.flag_connectedcallback = new DataReactive({datatype: "type_skipping"});
 DataReactive.temp_dd = new DataReactive();
 
+Object.defineProperty(HTMLElement.prototype, "rd_torender", {
+	get(){return this._rd_torender ??= [];}
+})
 function _render(render){
 	return function(rd, render_acquired){
-		this.rd_torender ??= [];
 		this.rd_torender.push(rd);
 		if(this.rd_torender[0]==DataReactive.flag_connectedcallback) return this.rd_torender.length = 0;
 		if(this.__proto__.constructor==HTMLElement && this.tagName.includes("-")) return; //排除还没有升级的自定义元素
@@ -75,6 +77,13 @@ function _render(render){
 		render.call(this, this.reactivedata.datadelta, this.reactivedata.datavalue, render_acquired);
 	};
 };
+
+function _connected(connectedCallback){
+	return function(){
+		if(this.rd_torender.length) this.reactiverender(this.RDCLASS.flag_connectedcallback);
+		return connectedCallback.call(this);
+	}
+}
 
 const defaultStyleSheet = new CSSStyleSheet();
 for(let i=1; i<document.styleSheets[0].cssRules.length; i++) defaultStyleSheet.insertRule(document.styleSheets[0].cssRules[i].cssText);
@@ -119,9 +128,7 @@ const requestCache = new Map();
 export function getTemplate(moduleImportMetaUrl, templateRelativePath){
 	const templateURL = new URL(templateRelativePath, moduleImportMetaUrl).href;
 	if(requestCache.has(templateURL)) return requestCache.get(templateURL);
-	const promise = fetch(templateURL)
-		.then(response => response.text())
-		.then(text => new DOMParser().parseFromString(text, "text/html"))
+	const promise = fetch(templateURL).then(response => response.text()).then(text => new DOMParser().parseFromString(text, "text/html"))
 	requestCache.set(templateURL, promise);
 	return promise;
 }
@@ -129,6 +136,7 @@ export function react(constructor_customelement){
 	Promise.all(requestCache.values()).then(()=>{
 		for(let C of constructor_customelement){
 			C.prototype.reactiverender = _render(C.prototype.reactiverender);
+			C.prototype.connectedCallback = _connected(C.prototype.connectedCallback);
 			if(C.prototype.RDCLASS==DataReactive) continue;
 			Object.setPrototypeOf(C.prototype.RDCLASS, DataReactive);
 			Object.setPrototypeOf(C.prototype.RDCLASS.prototype, DataReactive.prototype);
