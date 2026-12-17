@@ -9,62 +9,102 @@ Object.defineProperties(DataReactive.prototype, {
 	datadelta: {set(v){Object.defineProperty(this, "datadelta", {value: v, enumerable: false, configurable: true, writable: true});}},
 	datavalue: {set(v){Object.defineProperty(this, "datavalue", {value: v, enumerable: false, configurable: true, writable: true});}},
 });
-DataReactive.prototype.update_property = function(dt, dd, construction, keys_transitive=[]){
-	if(dt instanceof Promise) return dt.then(dt_pv=>this.update_property(dt_pv, dd, construction, keys_transitive));
+DataReactive.prototype.update_property = function(dt, dd, construction, keys_transitive=[], token_update){
+	construction.keypath ??= "";
+	if(dd?.datatype=="type_torender"){//对于delta->value，遍历复制到value里
+		dd.datavalue.forEach(ddi=>dt=this.update_property(dt, ddi, construction, keys_transitive, token_update));
+		return dt;
+	}
+	if(dd===null) dd = structuredClone(construction.data_default);
+	switch(construction.mergemode??"mode_incremental"){
+		case "mode_transitive":
+			if(!keys_transitive.includes(construction.keypath)){
+				keys_transitive.push(construction.keypath);
+				dt = Object.defineProperty(new DataReactive({datatype: "type_torender"}), "datavalue", {value: []});
+			}
+			dt.datavalue.push(dd);
+			return dt;
+		case "mode_incremental":
+			if(dd instanceof Promise){
+				return dd.then(pv_dd=>this.update_property(dt, pv_dd, construction, keys_transitive, token_update))
+					.catch(error => dt);//如果是网络异常，则跳过此次更新
+			}
+			if(dt instanceof Promise){
+				return dt.then(pv_dt=>this.update_property(pv_dt, dd, construction, keys_transitive, token_update))
+			}
+			if((construction.isprimary??true) || typeof(dd)!="object") return dd; //dd[k]=undefined
+			if(dd instanceof Array){
+				if(dt===undefined) return dd;
+				dt.push(...dd);
+				return dt;
+			}
+			break;
+		//case "mode_decremental":
+		//	break;
+	}
 	if(dt===undefined) dt = {}; //为处理所有嵌套dd[k]==null
 	Object.keys(dd).forEach((k)=>{
-		if(dd[k]?.datatype=="type_torender") return dd[k].datavalue.forEach(ddki=>dt=this.update_property(dt, Object.fromEntries([[k,ddki]]), construction, keys_transitive)); //对于delta->value，遍历复制到value里
-		if(dd[k]===null) dd[k] = structuredClone(construction[k]?.data_default);
-		switch(construction[k]?.mergemode??"mode_incremental"){
-			case "mode_transitive":
-				const keypath = construction.keypath+"."+k;
-				if(!keys_transitive.includes(keypath)){
-					keys_transitive.push(keypath);
-					dt[k] = Object.defineProperty(new DataReactive({datatype: "type_torender"}), "datavalue", {value: []});
-				}
-				return dt[k].datavalue.push(dd[k]);
-			case "mode_incremental":
-				if((construction[k]?.isprimary??true) || typeof(dd[k])!="object") return dt[k]=dd[k]; //dd[k]=undefined
-				if(dd[k].__proto__.constructor==Array){
-					if(dt[k]===undefined) return dt[k]=dd[k];//dt[k]=[]; dt[k].push(...dd[k]);
-					return dt[k].push(...dd[k]);
-				}
-				if(dt[k]==dd[k]) return;
-				if(dd[k].__proto__.constructor==Promise){
-					return dt[k]=dd[k].then(ddk_pv=>this.update_property(dt, Object.fromEntries([[k,ddk_pv]]), construction, keys_transitive)[k]);
-				}
-				break;
-			//case "mode_decremental":
-			//	break;
+		if(token_update && dd[k] instanceof Promise){
+			const pd=Promise.withResolvers(), pt=Promise.withResolvers(); let pt_origin=dt[k];
+			dd[k].then(pv_ddk=>{
+				if(pt_origin instanceof Promise) pt_origin=pt_origin.catch(pv_dtk=>pv_dtk);
+				const ddk = this.update_property(pt_origin, pv_ddk, Object.defineProperty(construction[k]??{}, "keypath", {value: construction.keypath+"."+k, configurable: true}), keys_transitive, token_update);
+
+				if(token_update.is_canceled){pd.reject(pv_ddk); pt.reject(ddk);}
+				else{pd.resolve(pv_ddk); pt.resolve(ddk);}
+			});
+			dd[k]=pd.promise; dt[k]=pt.promise;
+			dd[k].then(pv_ddk=>dd[k]=pv_ddk); dt[k].then(pv_dtk=>dt[k]=pv_dtk).catch(pv_dtk=>dt[k]=pv_dtk);
+			return;
 		}
-		//Object
-		dt[k] = this.update_property(dt[k], dd[k], Object.defineProperty(construction[k]??{}, "keypath", {value: construction.keypath+"."+k, configurable: true}), keys_transitive);
+		dt[k] = this.update_property(dt[k], dd[k], Object.defineProperty(construction[k]??{}, "keypath", {value: construction.keypath+"."+k, configurable: true}), keys_transitive, token_update);
 	});
 	return dt;
 }
-DataReactive.prototype.merge = function(rd_torender){
+DataReactive.prototype.merge = function(rd_torender, token_merge){
 	const keys_transitive = [];
+	Object.defineProperty(DataReactive.temp_dd, "datadelta", {enumerable: true});
 	for(let rd of rd_torender){ switch(rd?.datatype){
 		case "type_skipping":
 			break;
 		default: //type_torender、undefined
-			this.update_property(this, Object.defineProperty(DataReactive.temp_dd, "datadelta", {value: rd, enumerable: true}), {datadelta: this.construction, keypath: ""}, keys_transitive);
+			DataReactive.temp_dd.datadelta = rd;
+			this.update_property(this, DataReactive.temp_dd, {isprimary: false, datadelta: this.construction, keypath: ""}, keys_transitive);
 			break;
 	}}
 	Object.defineProperty(DataReactive.temp_dd, "datadelta", {enumerable: false});
 	DataReactive.temp_dd.datavalue = this.datadelta;
 	Object.defineProperty(DataReactive.temp_dd, "datavalue", {enumerable: true});
-	this.update_property(this, DataReactive.temp_dd, {datavalue: this.construction, keypath: ""});
+	this.update_property(this, DataReactive.temp_dd, {isprimary: false, datavalue: this.construction, keypath: ""}, undefined, token_merge);
 	Object.defineProperty(DataReactive.temp_dd, "datavalue", {enumerable: false});
 };
 DataReactive.flag_connectedcallback = new DataReactive({datatype: "type_skipping"});
 DataReactive.temp_dd = new DataReactive();
-
-Object.defineProperty(HTMLElement.prototype, "rd_torender", {
-	get(){return this._rd_torender ??= [];}
+DataReactive.TokenUpdate = function(is_canceled){
+	this.is_canceled_locked = is_canceled;
+	this.is_canceled = is_canceled ?? false;
+};
+Object.defineProperty(DataReactive.TokenUpdate.prototype, "is_canceled", {
+	get(){return this._is_canceled},
+	set(v){
+		if(this.is_canceled_locked===undefined) this._is_canceled = v;
+		else this._is_canceled = this.is_canceled_locked;
+	}
 })
-function _render(render){
-	return function(rd, render_acquired){
+
+Object.defineProperties(HTMLElement.prototype, {
+	"rd_torender": {
+		get(){return this._rd_torender ??= [];}
+	},
+	token_merge: {
+		value: new DataReactive.TokenUpdate(true),
+		writable: true,
+	}
+})
+
+HTMLElement.prototype.RDCLASS = DataReactive;
+function _render(render_prototype){
+	return function(rd, render=render_prototype, token_merge=new DataReactive.TokenUpdate()){
 		this.rd_torender.push(rd);
 		if(this.rd_torender[0]==DataReactive.flag_connectedcallback) return this.rd_torender.length = 0;
 		if(this.__proto__.constructor==HTMLElement && this.tagName.includes("-")) return; //排除还没有升级的自定义元素
@@ -72,15 +112,18 @@ function _render(render){
 
 		this.reactivedata ??= this.RDCLASS==DataReactive ? new this.RDCLASS() : this.RDCLASS.call(Reflect.construct(DataReactive, [], this.RDCLASS), this); //this.reactivedata = this.RDCLASS.call(DataReactive.call(Object.create(this.RDCLASS.prototype)));
 		this.reactivedata.datadelta = undefined;
-		this.reactivedata.merge(this.rd_torender);
+		this.token_merge.is_canceled = true;
+		this.token_merge=token_merge;
+		this.reactivedata.merge(this.rd_torender, this.token_merge);
 		this.rd_torender.length = 0;
-		render.call(this, this.reactivedata.datadelta, this.reactivedata.datavalue, render_acquired);
+		Promise.resolve(render.call(this, this.reactivedata.datadelta, this.reactivedata.datavalue))
+		.catch(error=>console.error(error));
 	};
 };
 
 function _connected(connectedCallback){
 	return function(){
-		if(this.rd_torender.length) this.reactiverender(this.RDCLASS.flag_connectedcallback);
+		if(this.rd_torender.length) this.reactiverender(DataReactive.flag_connectedcallback);
 		return connectedCallback.call(this);
 	}
 }
@@ -95,17 +138,16 @@ HTMLElement.prototype.initShadowRoot = function(C){
 	this.shadowRoot.querySelectorAll(".fold-trigger").forEach(element=>element.parentElement.classList.add("fold"));
 }
 
-HTMLElement.prototype.RDCLASS = DataReactive;
-HTMLElement.prototype.reactiverender = _render(function(delta, value, render_acquired){
-	//到这里只有内置元素
-	if(typeof(render_acquired)!="function") return;
-	render_acquired.call(this, delta, value);
+HTMLElement.prototype.reactiverender = _render(function(delta, value, render_disposable){
+	throw TypeError("typeof(render_disposable) is "+typeof(render_disposable));
 });
+
 HTMLElement.prototype.reactiverender_for = function(rdarray, render_acquired){
 	//if(!rdarray) throw new Error("rdarray必须是数组, 否则此方法不应该有机会调用");
 	this.Ns_active ??= [this];
 	this.Ns_inactive ??= [];
 	this.container ??= this.parentElement;
+	if(rdarray.datatype=="type_skipping") return this.Ns_active.forEach(item=>item.reactiverender(rdarray));
 	rdarray.forEach((rdi, i)=>{ //数组、可迭代对象
 		let next = this.Ns_active[i];
 		if(!next){

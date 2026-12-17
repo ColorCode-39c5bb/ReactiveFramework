@@ -30,7 +30,6 @@ export default function Router(config_route) {
 }
 
 Router.prototype.render = function() {
-	if(window.location.href.length<document.baseURI.length) return window.location.replace(document.baseURI); //根路径必须有末尾的"/"
 	const topath_without_qurey = window.location.pathname.slice(new URL(document.baseURI).pathname.length-1).split("/");
 	for(let i=0, path="."+topath_without_qurey[i]; i<topath_without_qurey.length; i++, path+=("/"+topath_without_qurey[i])){
 		const page = this.Ns_link_page.get(path);
